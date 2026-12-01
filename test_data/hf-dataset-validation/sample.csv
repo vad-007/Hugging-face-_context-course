@@ -1,0 +1,7 @@
+text,label,split
+"This movie was fantastic!",1,train
+"Terrible experience overall.",0,train
+"This movie was fantastic!",1,train
+"   ",0,validation
+,1,test
+"Average product, works as expected.",1,test
