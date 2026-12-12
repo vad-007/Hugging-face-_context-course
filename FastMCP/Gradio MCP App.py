@@ -1,5 +1,22 @@
 import gradio as gr
 import json
+import os
+
+# OAuth2 authentication (new)
+from auth.oauth2 import OAuth2Client, OAuth2Config, load_config_from_env
+from auth.gradio_adapter import make_gradio_auth_callback, make_bearer_auth_callback
+
+# Attempt to load OAuth2 config from environment. If the required
+# OAUTH2_* variables are not set, oauth_client stays None and the server
+# falls back to the legacy hardcoded check below (backward compatible).
+oauth_client = None
+try:
+    _config = load_config_from_env()
+    oauth_client = OAuth2Client(_config)
+except ValueError:
+    # OAuth2 not configured; falls back to legacy auth below.
+    oauth_client = None
+
 
 def analyze_text(text: str) -> str:
     """Analyze text and compute statistics.
@@ -53,11 +70,52 @@ def api_documentation() -> str:
 - GET /users/{id} - Get specific user
 
 ## Authentication
-Use Bearer token in Authorization header.
+- OAuth2: use ``Authorization: Bearer <access_token>`` after completing the
+  authorization code flow (see ``get_oauth2_authorization_url``).
+- Legacy: username ``admin`` / password ``secret`` when OAuth2 is not configured.
 """
 
 def authenticate(username: str, password: str) -> bool:
+    """Authenticate a user for Gradio's built-in auth.
+
+    If OAuth2 is configured (OAUTH2_* environment variables set), ``username``
+    is treated as a bearer token and validated against the OAuth2 token store.
+    Otherwise falls back to the legacy hardcoded admin/secret check.
+
+    Args:
+        username: Bearer token (OAuth2 mode) or username (legacy mode).
+        password: Ignored in OAuth2 mode; password in legacy mode.
+
+    Returns:
+        True if authentication succeeds, False otherwise.
+    """
+    # password is unused in OAuth2 mode; it exists to match Gradio's
+    # auth(username, password) callback signature.
+    _ = password
+    if oauth_client is not None:
+        return oauth_client.validate_token(username)
     return username == "admin" and password == "secret"
+
+
+def get_oauth2_authorization_url(state: str | None = None) -> str:
+    """Return the OAuth2 authorization URL to initiate the login flow.
+
+    Requires OAuth2 to be configured via OAUTH2_* environment variables.
+    Redirect the end-user's browser to this URL; after they authorize, the
+    authorization server redirects back to OAUTH2_REDIRECT_URI with a code
+    and state, which can be exchanged via OAuth2Client.exchange_code_for_token.
+
+    Raises:
+        RuntimeError: if OAuth2 is not configured.
+    """
+    if oauth_client is None:
+        raise RuntimeError(
+            "OAuth2 is not configured. Set OAUTH2_CLIENT_ID, "
+            "OAUTH2_CLIENT_SECRET, OAUTH2_AUTHORIZATION_URL, "
+            "OAUTH2_TOKEN_URL and OAUTH2_REDIRECT_URI environment variables."
+        )
+    return oauth_client.get_authorization_url(state=state)
+
 
 # Create interface
 with gr.Blocks(title="Text Tools") as demo:
